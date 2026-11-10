@@ -273,6 +273,68 @@ module.exports = async function handler(req, res) {
             }
         }
 
+        // ===== BLACK FRIDAY BUNDLE 40% DISCOUNT LOGIC =====
+        // Bundle items are identified by the _bundle property (added by oj-bundle.js).
+        // Apply flat 40% ONLY to bundle items' subtotal (regular products stay full price).
+        // Independent of the gift-box block above; only runs if no discount applied yet
+        // (no stacking). Fully wrapped in try/catch — any failure => checkout continues
+        // with NO discount (never blocks).
+        if (!sessionDiscounts) {
+            const bundleItems = cartItems.filter(item =>
+                item.properties && item.properties._bundle === 'true'
+            );
+
+            if (bundleItems.length > 0) {
+                try {
+                    // Bundle subtotal (only bundle items)
+                    const bundleSubtotal = bundleItems.reduce(
+                        (sum, item) => sum + (item.price * item.quantity), 0
+                    );
+
+                    // Flat 40% (read percent from property, fallback 40)
+                    const pctRaw = parseFloat(bundleItems[0].properties._bundle_discount_percent || '40');
+                    const bundlePct = (isNaN(pctRaw) ? 40 : pctRaw) / 100;
+                    const bundleDiscountAmount = Math.round(bundleSubtotal * bundlePct);
+
+                    const bundleName = bundleItems[0].properties._bundle_name || 'Bundle';
+
+                    console.log('[CreateSession] Bundle detected:', {
+                        items: bundleItems.length,
+                        subtotal: bundleSubtotal,
+                        discount: bundleDiscountAmount,
+                        currency: currency,
+                        name: bundleName
+                    });
+
+                    if (bundleDiscountAmount > 0) {
+                        // Fixed-amount coupon so discount applies ONLY to bundle items.
+                        // Stripe coupon name has a 40 char limit — substring guards it.
+                        const bundleCouponName = `${bundleName} - 40% OFF`.substring(0, 40);
+
+                        const bundleCoupon = await stripe.coupons.create({
+                            amount_off: bundleDiscountAmount,
+                            currency: currencyLower,
+                            duration: 'once',
+                            name: bundleCouponName,
+                            metadata: {
+                                bundle_name: bundleName,
+                                bundle_group_id: bundleItems[0].properties._bundle_group_id || '',
+                                bundle_subtotal: String(bundleSubtotal),
+                                applied_via: 'auto_black_friday_bundle'
+                            }
+                        });
+
+                        sessionDiscounts = [{ coupon: bundleCoupon.id }];
+                        console.log('[CreateSession] Bundle coupon created:', bundleCoupon.id);
+                    }
+                } catch (bundleError) {
+                    console.error('[CreateSession] Bundle coupon creation failed:', bundleError);
+                    console.error('Continuing without discount to avoid blocking checkout');
+                    sessionDiscounts = null;
+                }
+            }
+        }
+
         // ===== ABSOLUTE OILS QUANTITY DISCOUNT =====
         // Items tagged 'absolute-oil' (frontend sends isAbsolute: true) get a quantity-based discount:
         //   1 item = 10%, 2 = 25%, 3+ = 40%. Counts total absolute-oil quantity.
