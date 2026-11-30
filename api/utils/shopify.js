@@ -25,36 +25,100 @@ function getCurrencyDecimals(currency) {
 
 /**
  * Map UAE emirate names from Stripe to Shopify province codes.
- * Stripe returns full emirate names; Shopify expects province codes.
+ * Shopify requires a valid province CODE for UAE billing/shipping, otherwise it
+ * silently drops the whole address ("No billing address provided").
+ *
+ * Stripe sends the emirate in whatever script/language the customer typed — in
+ * practice it comes through in ARABIC for UAE customers (e.g. "أبو ظبي"), while
+ * the earlier version of this map only had English names, so nothing matched and
+ * the raw Arabic string was forwarded to Shopify and rejected. We now cover both
+ * English and Arabic variants for all 7 emirates. (Keys are compared lower-cased
+ * and trimmed; Arabic has no case so it matches as-is.)
  */
 const UAE_PROVINCE_MAP = {
+    // Abu Dhabi
     'abu dhabi': 'AZ',
     'abu zaby': 'AZ',
+    'أبو ظبي': 'AZ',
+    'ابو ظبي': 'AZ',
+    // Ajman
     'ajman': 'AJ',
+    'عجمان': 'AJ',
+    // Fujairah
     'fujairah': 'FU',
     'al fujairah': 'FU',
+    'الفجيرة': 'FU',
+    'الفجيره': 'FU',
+    // Ras Al Khaimah
     'ras al-khaimah': 'RK',
     'ras al khaimah': 'RK',
+    'رأس الخيمة': 'RK',
+    'راس الخيمة': 'RK',
+    // Sharjah
     'sharjah': 'SH',
     'al sharjah': 'SH',
+    'الشارقة': 'SH',
+    'الشارقه': 'SH',
+    // Dubai
     'dubai': 'DU',
+    'دبي': 'DU',
+    'دبى': 'DU',
+    // Umm Al Quwain
     'umm al-quwain': 'UQ',
     'umm al quwain': 'UQ',
+    'أم القيوين': 'UQ',
+    'ام القيوين': 'UQ',
 };
 
 /**
- * Normalize province/state for Shopify. For UAE, map emirate names to codes.
+ * The 7 valid UAE Shopify province codes. Used as a safety check so we never
+ * forward an invalid province to Shopify (which would make it drop the address).
+ */
+const UAE_VALID_CODES = ['AZ', 'AJ', 'FU', 'RK', 'SH', 'DU', 'UQ'];
+
+/**
+ * Clean an emirate string before matching:
+ *  - lower-case + trim
+ *  - strip a leading "إمارة" / "امارة" ("Emirate of …") prefix that Stripe
+ *    sometimes includes, e.g. "إمارة دبيّ" -> "دبيّ", "إمارة الشارقة" -> "الشارقة"
+ *  - drop the Arabic shadda (ّ) that occasionally trails the name ("دبيّ" -> "دبي")
+ */
+function cleanEmirate(value) {
+    return String(value)
+        .toLowerCase()
+        .trim()
+        .replace(/^(إمارة|امارة)\s+/, '') // remove "Emirate of" prefix
+        .replace(/ّ/g, '')           // remove Arabic shadda diacritic
+        .trim();
+}
+
+/**
+ * Normalize province/state for Shopify. For UAE, map emirate names (English or
+ * Arabic, with or without an "Emirate of" prefix) to the Shopify province code.
+ *
+ * IMPORTANT: for UAE we only ever return a VALID province code. If we cannot
+ * confidently map the emirate, we return '' rather than a raw/invalid string —
+ * an empty province keeps the rest of the address intact in Shopify, whereas an
+ * invalid province makes Shopify discard the whole billing/shipping address.
+ *
+ * Non-UAE countries are unchanged: their state is returned exactly as before.
  */
 function normalizeProvince(country, state, city) {
     if (country === 'AE') {
-        // Try state first, then city (Stripe sometimes puts emirate in city)
+        // Try state first, then city (Stripe sometimes puts the emirate in city).
         const candidates = [state, city].filter(Boolean);
         for (const candidate of candidates) {
-            const mapped = UAE_PROVINCE_MAP[candidate.toLowerCase().trim()];
+            const mapped = UAE_PROVINCE_MAP[cleanEmirate(candidate)];
             if (mapped) return mapped;
         }
-        // If we still have a state value, return it as-is
-        return state || city || '';
+        // If the raw value already IS a valid 2-letter code (e.g. "DU"), keep it.
+        for (const candidate of candidates) {
+            const code = String(candidate).trim().toUpperCase();
+            if (UAE_VALID_CODES.includes(code)) return code;
+        }
+        // Couldn't map it — return '' so Shopify keeps the rest of the address
+        // instead of dropping it over an invalid province.
+        return '';
     }
     return state || '';
 }
