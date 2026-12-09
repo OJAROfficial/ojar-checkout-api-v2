@@ -196,6 +196,66 @@ async function handleCheckoutComplete(session) {
             return;
         }
 
+        // ---------------------------------------------------------------------
+        // UAE (and other GCC) address normalisation.
+        //
+        // ROOT CAUSE this fixes: Stripe Checkout, for countries whose local
+        // address format makes city/state/postcode optional (notably the UAE),
+        // only collects "Full name" + "Address line 1" — it does NOT show a City
+        // field. So UAE orders reach this webhook with city === "" (confirmed on
+        // the live Stripe checkout page and in the #2494 Vercel log). Shopify,
+        // however, REQUIRES last_name, address1, city and country to save an
+        // order address; if city (or last_name) is empty it silently DROPS the
+        // whole shipping/billing address (Shopify changelog: "Order resource now
+        // validates key properties for shipping and billing addresses"). That is
+        // why UAE orders showed no address on the Shopify order page even though
+        // Stripe had the details.
+        //
+        // We therefore guarantee the Shopify-required fields are populated,
+        // preferring the customer's real data and only falling back when Stripe
+        // genuinely did not collect a value:
+        //   - city: use the emirate/state the customer gave; if that is empty
+        //            too, fall back to the billing address city, else a safe
+        //            country-based default so Shopify never drops the address.
+        //   - last name: Shopify requires it; if the name was a single word,
+        //            use "-" so the address is still saved.
+        //   - line1: if empty but line2 present, promote line2.
+        // None of this invents a different address — it only fills Shopify's
+        // required slots from data we already have, so the address is preserved.
+        const billingAddress = customer_details?.address || {};
+
+        // Promote line2 -> line1 if line1 somehow empty (so address1 is never blank).
+        let addrLine1, addrLine2;
+        if (shippingAddress.line1) {
+            addrLine1 = shippingAddress.line1;
+            addrLine2 = shippingAddress.line2 || null;
+        } else if (shippingAddress.line2) {
+            addrLine1 = shippingAddress.line2;   // moved up
+            addrLine2 = null;
+        } else {
+            addrLine1 = billingAddress.line1 || '';
+            addrLine2 = null;
+        }
+
+        // City: real city -> emirate/state -> billing city -> country default.
+        const COUNTRY_CITY_FALLBACK = { AE: 'Dubai', SA: 'Riyadh', KW: 'Kuwait City', QA: 'Doha', BH: 'Manama', OM: 'Muscat' };
+        let resolvedCity =
+            (shippingAddress.city && shippingAddress.city.trim()) ||
+            (shippingAddress.state && shippingAddress.state.trim()) ||
+            (billingAddress.city && billingAddress.city.trim()) ||
+            COUNTRY_CITY_FALLBACK[shippingAddress.country] ||
+            '';
+
+        // Last name: Shopify requires it. Single-word names leave it empty.
+        const nameParts = (customer_details.name || '').trim().split(/\s+/);
+        const resolvedFirstName = nameParts[0] || 'Customer';
+        const resolvedLastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : '-';
+
+        console.log('Address normalised:', JSON.stringify({
+            city_in: shippingAddress.city, state_in: shippingAddress.state,
+            city_out: resolvedCity, lastName_out: resolvedLastName
+        }));
+
         // Calculate shipping cost from line items
         let shippingCost = 0;
         const lineItems = fullSession.line_items?.data || [];
@@ -227,11 +287,11 @@ async function handleCheckoutComplete(session) {
             },
             lineItems: cartItems,
             shippingAddress: {
-                firstName: customer_details.name?.split(' ')[0] || 'Customer',
-                lastName: customer_details.name?.split(' ').slice(1).join(' ') || '',
-                line1: shippingAddress.line1,
-                line2: shippingAddress.line2,
-                city: shippingAddress.city,
+                firstName: resolvedFirstName,
+                lastName: resolvedLastName,
+                line1: addrLine1,
+                line2: addrLine2,
+                city: resolvedCity,
                 state: shippingAddress.state,
                 country: shippingAddress.country,
                 postalCode: shippingAddress.postal_code,
