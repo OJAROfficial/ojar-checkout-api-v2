@@ -167,6 +167,21 @@ async function createShopifyOrder(orderData) {
         shippingAddress.city
     );
 
+    // Safety net for Shopify's required address fields (last_name, address1,
+    // city, country). Shopify silently DROPS the whole shipping/billing address
+    // if any of these is empty. The webhook already fills these, but we guard
+    // here too (defense in depth) so a UAE order — where Stripe may not collect
+    // a city — never loses its address. We only fill blanks; real values are
+    // left untouched.
+    const GCC_CITY_FALLBACK = { AE: 'Dubai', SA: 'Riyadh', KW: 'Kuwait City', QA: 'Doha', BH: 'Manama', OM: 'Muscat' };
+    const safeLastName = (shippingAddress.lastName && String(shippingAddress.lastName).trim()) || '-';
+    const safeAddress1 = (shippingAddress.line1 && String(shippingAddress.line1).trim())
+        || (shippingAddress.line2 && String(shippingAddress.line2).trim()) || '';
+    const safeCity = (shippingAddress.city && String(shippingAddress.city).trim())
+        || (shippingAddress.state && String(shippingAddress.state).trim())
+        || GCC_CITY_FALLBACK[shippingAddress.country]
+        || '';
+
     const shopifyOrder = {
         order: {
             email: customer.email,
@@ -196,10 +211,10 @@ async function createShopifyOrder(orderData) {
             }),
             shipping_address: {
                 first_name: shippingAddress.firstName,
-                last_name: shippingAddress.lastName,
-                address1: shippingAddress.line1 || '',
+                last_name: safeLastName,
+                address1: safeAddress1,
                 address2: shippingAddress.line2 || '',
-                city: shippingAddress.city || '',
+                city: safeCity,
                 province: province,
                 country_code: shippingAddress.country,
                 zip: shippingAddress.postalCode || '',
@@ -207,10 +222,10 @@ async function createShopifyOrder(orderData) {
             },
             billing_address: {
                 first_name: shippingAddress.firstName,
-                last_name: shippingAddress.lastName,
-                address1: shippingAddress.line1 || '',
+                last_name: safeLastName,
+                address1: safeAddress1,
                 address2: shippingAddress.line2 || '',
-                city: shippingAddress.city || '',
+                city: safeCity,
                 province: province,
                 country_code: shippingAddress.country,
                 zip: shippingAddress.postalCode || '',
