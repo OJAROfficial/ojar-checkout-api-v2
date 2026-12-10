@@ -414,8 +414,8 @@ module.exports = async function handler(req, res) {
                 // Countries OJAR ships to (per shipping spreadsheet, updated 2026-03-29)
                 allowed_countries: [
                     // Europe
-                    'AD', 'AL', 'AT', 'BA', 'BE', 'BG', 'CH', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES',
-                    'FI', 'FR', 'GB', 'GR', 'HR', 'IE', 'IT', 'LI', 'LT', 'MC', 'ME', 'MT',
+                    'AD', 'AT', 'BA', 'BE', 'BG', 'CH', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES',
+                    'FI', 'FR', 'GB', 'GR', 'HR', 'HU', 'IE', 'IT', 'LI', 'LT', 'MC', 'ME', 'MT',
                     'NL', 'NO', 'PL', 'PT', 'RO', 'RS', 'SE', 'SI', 'SK',
                     // GCC
                     'AE', 'BH', 'KW', 'OM', 'QA', 'SA',
